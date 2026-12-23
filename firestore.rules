@@ -1,0 +1,86 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return request.auth != null
+      && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().active == true; }
+    function admin() { return active() && me().role == 'admin'; }
+    function money() { return active() && me().role in ['admin', 'accountant']; }
+    function mine() { return request.auth != null && resource.data.createdBy == request.auth.uid; }
+    function minenew() { return request.auth != null && request.resource.data.createdBy == request.auth.uid; }
+
+    match /users/{uid} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || admin();
+      allow create, update: if admin();
+    }
+    match /settings/{id} {
+      allow read: if active();
+      allow write: if admin();
+    }
+    // الأسعار فقط (بدون مكونات): الكاشير بيقرأها
+    match /menu/{id} {
+      allow read: if active();
+      allow write: if admin();
+    }
+    // المكونات والأوزان: الأدمن بس
+    match /menuRecipes/{id} { allow read, write: if admin(); }
+    // المنيو العام للموقع: أي حدا بيقرأه
+    match /publicMenu/{id} {
+      allow read: if true;
+      allow write: if admin();
+    }
+    match /materials/{id} { allow read, write: if admin(); }
+    match /recipes/{id}   { allow read, write: if admin(); }
+    match /stocktakes/{id} { allow read, write: if admin(); }
+    match /batches/{id}   { allow read, write: if admin(); }
+
+    match /meals/{id} {
+      allow read: if money();
+      allow write: if admin();
+    }
+    match /waste/{id} {
+      allow read: if money();
+      allow write: if admin();
+    }
+    match /expenses/{id} {
+      allow read: if money();
+      allow create: if money()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.usd is number && request.resource.data.usd > 0;
+      allow update, delete: if admin();
+    }
+    // الطلبات: الكاشير بيعمل طلب وبيقرأ طلباته هو بس. ما في حذف أبداً (بيتلغى بس).
+    match /orders/{id} {
+      allow read: if money() || (active() && mine());
+      allow create: if active() && minenew()
+        && request.resource.data.settled == false && request.resource.data.status == 'ok';
+      allow update: if admin();
+      allow delete: if false;
+    }
+    // التكلفة والخصم من المخزون: الأدمن بيكتبهم، الأدمن والمحاسب بيقرؤوهم
+    match /orderCosts/{id} {
+      allow read: if money();
+      allow write: if admin();
+    }
+    match /customers/{id} {
+      allow read, create, update: if active();
+      allow delete: if admin();
+    }
+    match /payments/{id} {
+      allow read: if money();
+      allow create: if money() && minenew();
+      allow update, delete: if admin();
+    }
+    match /closings/{id} {
+      allow read: if money() || (active() && mine());
+      allow create: if active() && minenew();
+      allow update, delete: if false;
+    }
+    match /audit/{id} {
+      allow read: if admin();
+      allow create: if active() && request.resource.data.who == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
